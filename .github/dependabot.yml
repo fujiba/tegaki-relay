@@ -18,6 +18,12 @@ updates:
     cooldown:
       default-days: 7
     groups:
+      # vitest と @vitest/coverage-v8 は同じバージョンでないと npm ci が通らない
+      # (peer dependency) ので、major も含めて1本のPRで上げる
+      vitest:
+        patterns:
+          - "vitest"
+          - "@vitest/*"
       npm-minor-and-patch:
         applies-to: version-updates
         patterns:
