@@ -12,7 +12,6 @@
   "description": "",
   "devDependencies": {
     "@vitest/coverage-v8": "^5.1.2",
-    "miniflare": "^4.20250823.1",
     "vitest": "^5.1.2"
   }
 }

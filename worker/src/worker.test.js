@@ -1,22 +1,26 @@
-import { Miniflare } from 'miniflare'
 import { describe, it, expect, beforeEach } from 'vitest'
 import worker from './worker.js'
 
 describe('Email Forwarder Worker Tests', () => {
-  let mf
+  let kv
+  let env
 
-  // 各テストの前にMiniflareの環境をセットアップ
+  // 各テストの前に、KV を真似たメモリ上の Map を用意する
+  // （ワーカーが使うのは get(key, 'text') だけなので、Miniflare を立ち上げるまでもない）
   beforeEach(() => {
-    mf = new Miniflare({
-      modules: true,
-      // KVなどの環境をモックするため、ワーカー自体は空のモジュールを指定
-      script: 'export default {}',
-      kvNamespaces: ['FORWARDING_LIST_KV']
-    })
+    const store = new Map()
+    kv = {
+      async get(key) {
+        return store.has(key) ? store.get(key) : null
+      },
+      async put(key, value) {
+        store.set(key, String(value))
+      }
+    }
+    env = { FORWARDING_LIST_KV: kv }
   })
 
   it('KVに存在するアドレス宛のメールを正しく転送すること', async () => {
-    const kv = await mf.getKVNamespace('FORWARDING_LIST_KV')
     const forwardingList = ['user1@example.net', 'user2@example.net']
     await kv.put('info@your-domain.com', JSON.stringify(forwardingList))
 
@@ -31,7 +35,6 @@ describe('Email Forwarder Worker Tests', () => {
       }
     }
 
-    const env = await mf.getBindings()
     await worker.email(mockMessage, env)
 
     expect(mockMessage.forwardedTo).toEqual(forwardingList) // 正しいアドレスに転送されたか
@@ -50,7 +53,6 @@ describe('Email Forwarder Worker Tests', () => {
       }
     }
 
-    const env = await mf.getBindings()
     await worker.email(mockMessage, env)
 
     expect(mockMessage.forwardedTo.length).toBe(0) // 誰も転送されていないこと
@@ -58,7 +60,6 @@ describe('Email Forwarder Worker Tests', () => {
   })
 
   it('KVの値が無効なJSONの場合にメールを拒否すること', async () => {
-    const kv = await mf.getKVNamespace('FORWARDING_LIST_KV')
     await kv.put('info@your-domain.com', 'invalid-json')
 
     const mockMessage = {
@@ -72,7 +73,6 @@ describe('Email Forwarder Worker Tests', () => {
       }
     }
 
-    const env = await mf.getBindings()
     await worker.email(mockMessage, env)
 
     expect(mockMessage.forwardedTo.length).toBe(0)
@@ -80,7 +80,6 @@ describe('Email Forwarder Worker Tests', () => {
   })
 
   it('KVの値が配列でない場合にメールを拒否すること', async () => {
-    const kv = await mf.getKVNamespace('FORWARDING_LIST_KV')
     await kv.put('info@your-domain.com', JSON.stringify({ email: 'user@example.net' }))
 
     const mockMessage = {
@@ -94,7 +93,6 @@ describe('Email Forwarder Worker Tests', () => {
       }
     }
 
-    const env = await mf.getBindings()
     await worker.email(mockMessage, env)
 
     expect(mockMessage.forwardedTo.length).toBe(0)
@@ -102,7 +100,6 @@ describe('Email Forwarder Worker Tests', () => {
   })
 
   it('KVの値が空の配列の場合にメールを拒否すること', async () => {
-    const kv = await mf.getKVNamespace('FORWARDING_LIST_KV')
     await kv.put('info@your-domain.com', JSON.stringify([]))
 
     const mockMessage = {
@@ -116,7 +113,6 @@ describe('Email Forwarder Worker Tests', () => {
       }
     }
 
-    const env = await mf.getBindings()
     await worker.email(mockMessage, env)
 
     expect(mockMessage.forwardedTo.length).toBe(0)
@@ -125,7 +121,6 @@ describe('Email Forwarder Worker Tests', () => {
   })
 
   it('転送に失敗した場合にメールを拒否すること', async () => {
-    const kv = await mf.getKVNamespace('FORWARDING_LIST_KV')
     const recipient = 'info@your-domain.com'
     const forwardingList = ['valid@example.com', 'invalid-unverified-address@example.com']
     await kv.put(recipient, JSON.stringify(forwardingList))
@@ -144,7 +139,6 @@ describe('Email Forwarder Worker Tests', () => {
       }
     }
 
-    const env = await mf.getBindings()
     await worker.email(mockMessage, env)
 
     const expectedErrorMessage = `Failed to forward to one or more addresses for ${recipient}: Failed to forward`
@@ -155,7 +149,6 @@ describe('Email Forwarder Worker Tests', () => {
   })
 
   it('一部の転送には成功するが、全体としては失敗として扱われること', async () => {
-    const kv = await mf.getKVNamespace('FORWARDING_LIST_KV')
     const recipient = 'info@your-domain.com'
     // 転送順序を制御するため、失敗するアドレスを先に配置
     const forwardingList = ['invalid-unverified-address@example.com', 'valid@example.com']
@@ -176,7 +169,6 @@ describe('Email Forwarder Worker Tests', () => {
       }
     }
 
-    const env = await mf.getBindings()
     await worker.email(mockMessage, env)
 
     const expectedErrorMessage = `Failed to forward to one or more addresses for ${recipient}: Failed to forward`
